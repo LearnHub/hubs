@@ -3,6 +3,7 @@ import protooClient from "protoo-client";
 import { debug as newDebug } from "debug";
 import EventEmitter from "eventemitter3";
 import { MediaDevices } from "./utils/media-devices-utils";
+import KeepaliveTimerWorker from "./workers/keepalive-timer.worker.js";
 
 // Used for VP9 webcam video.
 //const VIDEO_KSVC_ENCODINGS = [{ scalabilityMode: "S3T3_KEY" }];
@@ -23,6 +24,10 @@ const debug = newDebug("naf-dialog-adapter:debug");
 //const warn = newDebug("naf-dialog-adapter:warn");
 const error = newDebug("naf-dialog-adapter:error");
 const info = newDebug("naf-dialog-adapter:info");
+
+// How often to send the voice server a message it ignores. Only a packet sent from this end keeps the connection
+// usable on networks that stop delivering to a connection that has been quiet (the server's own pings cannot).
+const SIGNALING_KEEPALIVE_INTERVAL_MS = 20000;
 
 const PC_PROPRIETARY_CONSTRAINTS = {
   optional: [{ googDscp: true }]
@@ -272,6 +277,7 @@ export class DialogAdapter extends EventEmitter {
       retry: { retries: 2 }
     });
     this._protoo = new protooClient.Peer(protooTransport);
+    this._startSignalingKeepalive();
 
     this._protoo.on("disconnected", () => {
       this.emitRTCEvent("info", "Signaling", () => `Disconnected`);
@@ -447,6 +453,26 @@ export class DialogAdapter extends EventEmitter {
         }
       });
     });
+  }
+
+  _startSignalingKeepalive() {
+    this._stopSignalingKeepalive();
+    // The timer runs in a worker so that a hidden tab keeps sending
+    this._signalingKeepaliveWorker = new KeepaliveTimerWorker();
+    this._signalingKeepaliveWorker.onmessage = () => {
+      if (this._protoo?.connected) {
+        // The server has no handler for notifications, so this does nothing there
+        this._protoo.notify("keepalive").catch(() => {});
+      }
+    };
+    this._signalingKeepaliveWorker.postMessage({ intervalMs: SIGNALING_KEEPALIVE_INTERVAL_MS });
+  }
+
+  _stopSignalingKeepalive() {
+    if (this._signalingKeepaliveWorker) {
+      this._signalingKeepaliveWorker.terminate();
+      this._signalingKeepaliveWorker = null;
+    }
   }
 
   async _retryConnectWithNewHost() {
@@ -942,6 +968,7 @@ export class DialogAdapter extends EventEmitter {
 
   disconnect() {
     debug("disconnect()");
+    this._stopSignalingKeepalive();
     this.cleanUpLocalState();
     if (this._protoo) {
       this._protoo.removeAllListeners();
