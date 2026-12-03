@@ -362,6 +362,14 @@ export default class Store extends EventTarget {
     if (!this.state.activity.hasChangedNameOrPronouns) {
       this.update({ profile: { displayName: generateRandomName() } });
     }
+
+    // AVN: A page that embeds a room can name its visitor (the ClassVR Player does for the teacher's scene preview,
+    // which is not signed in here). A signed-in user keeps the name from their account.
+    const requestedName = new URLSearchParams(window.location.search).get("displayName");
+    const displayName = requestedName ? requestedName.replace(/\s+/g, " ").trim().slice(0, 32) : "";
+    if (displayName && !this.state.credentials?.token) {
+      this.update({ profile: { displayName } });
+    }
   };
 
   resetToRandomDefaultAvatar = async () => {
