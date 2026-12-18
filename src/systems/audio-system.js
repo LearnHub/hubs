@@ -19,12 +19,16 @@ function performDelayedReconnect(gainNode) {
 
 import * as sdpTransform from "sdp-transform";
 import MediaDevicesManager from "../utils/media-devices-manager";
+import { chromeCancelsAllEcho } from "../utils/chrome-echo-cancellation";
 
 function isThreeAudio(node) {
   return node instanceof THREE.Audio || node instanceof THREE.PositionalAudio;
 }
 
+let chromeAECLoopbackStarted = false;
+
 async function enableChromeAEC(gainNode) {
+  chromeAECLoopbackStarted = true;
   /**
    *  workaround for: https://bugs.chromium.org/p/chromium/issues/detail?id=687574
    *  1. grab the GainNode from the scene's THREE.AudioListener
@@ -275,7 +279,11 @@ export class AudioSystem {
       if (this.audioContext.state === "running") {
         const disableAEC = window.APP.store.state.preferences.disableEchoCancellation;
         if (!AFRAME.utils.device.isMobile() && /chrome/i.test(navigator.userAgent) && !disableAEC) {
-          enableChromeAEC(this._sceneEl.audioListener.gain);
+          if (chromeCancelsAllEcho()) {
+            console.log('enableChromeAEC: loopback skipped, the microphone asks for echoCancellation "all"');
+          } else {
+            enableChromeAEC(this._sceneEl.audioListener.gain);
+          }
         }
 
         document.body.removeEventListener("touchend", this._resumeAudioContext, false);
@@ -283,6 +291,13 @@ export class AudioSystem {
       }
     }, 0);
   };
+
+  // AVN: called when the microphone was asked for echoCancellation "all" but the browser did not apply it.
+  enableLoopbackEchoCancellation() {
+    if (chromeAECLoopbackStarted || this.audioContext.state !== "running") return;
+    console.warn('enableChromeAEC: echoCancellation "all" was not applied, using the RTCPeerConnection loopback');
+    enableChromeAEC(this._sceneEl.audioListener.gain);
+  }
 
   // Webkit mobile fix
   // https://stackoverflow.com/questions/10232908/is-there-a-way-to-detect-a-mobile-safari-audio-interruption-headphones-unplugg

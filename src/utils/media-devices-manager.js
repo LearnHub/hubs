@@ -2,6 +2,7 @@ import { EventEmitter } from "eventemitter3";
 import { MediaDevicesEvents, PermissionStatus, MediaDevices, NO_DEVICE_ID } from "./media-devices-utils";
 import { detectOS, detect } from "detect-browser";
 import { isIOS as detectIOS } from "./is-mobile";
+import { chromeCancelsAllEcho } from "./chrome-echo-cancellation";
 
 const isMobile = AFRAME.utils.device.isMobile();
 const isIOS = detectIOS();
@@ -286,7 +287,10 @@ export default class MediaDevicesManager extends EventEmitter {
       this.audioTrack.stop();
     }
 
-    constraints.audio.echoCancellation = !this._store.state.preferences.disableEchoCancellation;
+    // AVN: "all" also cancels audio played through Web Audio (Chrome 141+), see audio-system.js.
+    const wantsEchoCancellation = !this._store.state.preferences.disableEchoCancellation;
+    const wantsAllEchoCancelled = wantsEchoCancellation && chromeCancelsAllEcho();
+    constraints.audio.echoCancellation = wantsAllEchoCancelled ? "all" : wantsEchoCancellation;
     constraints.audio.noiseSuppression = !this._store.state.preferences.disableNoiseSuppression;
     constraints.audio.autoGainControl = !this._store.state.preferences.disableAutoGainControl;
 
@@ -295,6 +299,13 @@ export default class MediaDevicesManager extends EventEmitter {
       const newStream = await navigator.mediaDevices.getUserMedia(constraints);
       this.audioSystem.addStreamToOutboundAudio("microphone", newStream);
       this.audioTrack = newStream.getAudioTracks()[0];
+      if (wantsAllEchoCancelled) {
+        const appliedEchoCancellation = this.audioTrack.getSettings().echoCancellation;
+        console.log("Microphone echoCancellation setting:", appliedEchoCancellation);
+        if (appliedEchoCancellation !== "all") {
+          this.audioSystem.enableLoopbackEchoCancellation();
+        }
+      }
       this.audioTrack.addEventListener("ended", async () => {
         this._scene.emit(MediaDevicesEvents.MIC_SHARE_ENDED);
         this.startMicShare({ unmute: this.isMicEnabled });
